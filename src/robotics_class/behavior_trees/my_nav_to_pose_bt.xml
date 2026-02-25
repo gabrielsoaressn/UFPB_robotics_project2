@@ -1,0 +1,101 @@
+<!--
+  Behavior Tree para NavigateToPose - Nav2
+
+  Esta BT implementa uma navegação robusta até uma pose alvo com:
+  - Planejamento de caminho (ComputePathToPose)
+  - Seguimento de caminho (FollowPath)
+  - Recuperação de falhas (ClearCostmap, Spin, Backup, Wait)
+
+  Estrutura:
+  - PipelineSequence: executa sequencialmente com contexto compartilhado
+  - RecoveryNode: tenta ação principal, se falhar executa recuperação
+  - RoundRobin: tenta recuperações alternadamente
+-->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+
+      <!-- Navegação Principal -->
+      <PipelineSequence name="NavigateWithReplanning">
+
+        <!-- Rate Controller: limita a taxa de replanejamento -->
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+
+            <!-- Computa o caminho até a pose alvo -->
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
+
+            <!-- Recuperação: limpa costmap global se falhar -->
+            <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+
+        <!-- Goal Checker: verifica se já alcançou o objetivo -->
+        <GoalReached goal="{goal}"/>
+
+        <!-- Controla a distância do replanejamento -->
+        <DistanceController distance="1.0">
+          <RecoveryNode number_of_retries="1" name="FollowPath">
+
+            <!-- Segue o caminho planejado -->
+            <FollowPath path="{path}" controller_id="FollowPath"/>
+
+            <!-- Recuperação: limpa costmap local se falhar -->
+            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </RecoveryNode>
+        </DistanceController>
+
+      </PipelineSequence>
+
+      <!-- Comportamentos de Recuperação (executados se a navegação falhar) -->
+      <ReactiveFallback name="RecoveryFallback">
+
+        <GoalUpdated/>
+
+        <!-- Sequência de recuperações graduais -->
+        <RoundRobin name="RecoveryActions">
+
+          <!-- 1. Limpa costmap local -->
+          <Sequence name="ClearLocalCostmap-Sequence">
+            <ClearEntireCostmap name="ClearLocalCostmap" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <Wait wait_duration="1.0"/>
+          </Sequence>
+
+          <!-- 2. Limpa costmap global -->
+          <Sequence name="ClearGlobalCostmap-Sequence">
+            <ClearEntireCostmap name="ClearGlobalCostmap" service_name="global_costmap/clear_entirely_global_costmap"/>
+            <Wait wait_duration="1.0"/>
+          </Sequence>
+
+          <!-- 3. Gira no lugar para escanear ambiente -->
+          <Sequence name="Spin-Sequence">
+            <Spin spin_dist="1.57"/>
+            <Wait wait_duration="1.0"/>
+          </Sequence>
+
+          <!-- 4. Recua um pouco -->
+          <Sequence name="BackUp-Sequence">
+            <BackUp backup_dist="0.30" backup_speed="0.05"/>
+            <Wait wait_duration="1.0"/>
+          </Sequence>
+
+          <!-- 5. Limpa ambos costmaps -->
+          <Sequence name="ClearBothCostmaps-Sequence">
+            <ClearEntireCostmap name="ClearLocalCostmap-Both" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Both" service_name="global_costmap/clear_entirely_global_costmap"/>
+            <Wait wait_duration="1.0"/>
+          </Sequence>
+
+          <!-- 6. Gira mais (360 graus) -->
+          <Sequence name="FullSpin-Sequence">
+            <Spin spin_dist="3.14"/>
+            <Wait wait_duration="2.0"/>
+          </Sequence>
+
+        </RoundRobin>
+
+      </ReactiveFallback>
+
+    </RecoveryNode>
+  </BehaviorTree>
+</root>
